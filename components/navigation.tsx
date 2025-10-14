@@ -1,19 +1,111 @@
 "use client";
 
-// import Link from "next/link";
 import Image from "next/image";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { useLoading } from "@/lib/context/LoadingContext";
 import { useNavigationLoading } from "@/hooks/useNavigationLoading";
+import { signOut as firebaseSignOut } from "firebase/auth";
+import { auth } from "@/firebase/client";
+import { signOut as serverSignOut } from "@/lib/actions/auth.action";
+import { LogOut } from "lucide-react";
+
 
 const Navigation = () => {
   const pathname = usePathname();
+  const router = useRouter();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const { isLoading } = useLoading();
 
   const toggleMobileMenu = () => {
     setIsMobileMenuOpen(!isMobileMenuOpen);
+  };
+
+  const handleLogout = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    
+    try {
+      setIsLoggingOut(true);
+      
+      // Clear storage BEFORE signing out
+      sessionStorage.clear();
+      localStorage.clear();
+      
+      // Sign out from Firebase client and WAIT for it to complete
+      await firebaseSignOut(auth);
+      
+      // Clear server-side session cookie
+      await serverSignOut();
+      
+      // Clear all cookies from client side
+      const clearCookie = (name: string) => {
+        const domains = [
+          window.location.hostname,
+          `.${window.location.hostname}`,
+          'localhost',
+          '.localhost'
+        ];
+        const paths = ['/', '/sign-in', '/interviews', '/about', '/contact'];
+        
+        domains.forEach(domain => {
+          paths.forEach(path => {
+            document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=${path}; domain=${domain};`;
+            document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=${path};`;
+          });
+        });
+      };
+      
+      // Clear all existing cookies
+      document.cookie.split(";").forEach((cookie) => {
+        const cookieName = cookie.split("=")[0].trim();
+        clearCookie(cookieName);
+      });
+      
+      // Clear Firebase-specific cookies
+      const firebaseCookies = [
+        'session', // Your server-side session cookie
+        '__session',
+        'firebase-token',
+        'firebase-auth-token',
+        '__firebase_auth_token',
+        'FIREBASE_AUTH'
+      ];
+      
+      firebaseCookies.forEach(clearCookie);
+      
+      // Clear IndexedDB
+      if (window.indexedDB) {
+        const dbs = await window.indexedDB.databases();
+        dbs.forEach((db) => {
+          if (db.name) {
+            window.indexedDB.deleteDatabase(db.name);
+          }
+        });
+      }
+      
+      // Clear cache storage
+      if ('caches' in window) {
+        const cacheNames = await caches.keys();
+        await Promise.all(cacheNames.map(name => caches.delete(name)));
+      }
+      
+      // Small delay to ensure everything is cleared
+      await new Promise(resolve => setTimeout(resolve, 150));
+      
+      // Navigate to sign-in page AFTER everything is cleared
+      router.push("/sign-in");
+      // router.refresh(); // Force refresh to clear any cached data
+      
+    } catch (error) {
+      console.error("Error logging out:", error);
+      // Still redirect on error
+      router.push("/sign-in");
+      router.refresh();
+    } finally {
+      setIsLoggingOut(false);
+    }
   };
 
   return (
@@ -32,13 +124,19 @@ const Navigation = () => {
           {/* Desktop Navigation Links */}
           <div className="hidden md:flex items-center space-x-8">
             <NavLink href="/" label="Home" pathname={pathname} />
-            <NavLink
-              href="/interviews"
-              label="Interviews"
-              pathname={pathname}
-            />
+            <NavLink href="/interviews" label="Interviews" pathname={pathname} />
             <NavLink href="/about" label="About" pathname={pathname} />
             <NavLink href="/contact" label="Contact" pathname={pathname} />
+
+            {/* Logout Button - Desktop */}
+            <button
+              onClick={handleLogout}
+              disabled={isLoggingOut || isLoading}
+              className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-red-500 hover:bg-red-600 hover:scale-105 hover:shadow-lg rounded-lg transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:shadow-none cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              {isLoggingOut ? "Logging out..." : "Logout"}
+            </button>
           </div>
 
           {/* Mobile menu button */}
@@ -106,6 +204,17 @@ const Navigation = () => {
                 mobile
                 onClick={() => setIsMobileMenuOpen(false)}
               />
+
+              {/* Logout Button - Mobile */}
+                 <button
+                  onClick={handleLogout}
+                  disabled={isLoggingOut}
+                  type="button"
+                  className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-red-500 hover:bg-red-600 hover:scale-105 hover:shadow-lg rounded-lg transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:shadow-none"
+                >
+                  <LogOut className="w-4 h-4" />
+                  {isLoggingOut ? "Logging out..." : "Logout"}
+                </button>
             </div>
           </div>
         )}
@@ -142,7 +251,9 @@ const EnhancedNavLink = ({
   return (
     <a
       href={href}
-      className={`${className} ${isLoading ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+      className={`${className} ${
+        isLoading ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+      }`}
       onClick={handleClick}
     >
       {children}
@@ -180,7 +291,9 @@ const NavLink = ({
     ? "text-gray-700 hover:text-primary-100 hover:bg-gray-50"
     : "text-gray-700 hover:text-primary-100";
 
-  const loadingClasses = isLoading ? "opacity-50 cursor-not-allowed" : "cursor-pointer";
+  const loadingClasses = isLoading
+    ? "opacity-50 cursor-not-allowed"
+    : "cursor-pointer";
 
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -193,7 +306,9 @@ const NavLink = ({
   return (
     <a
       href={href}
-      className={`${baseClasses} ${isActive ? activeClasses : inactiveClasses} ${loadingClasses} transition-all duration-200`}
+      className={`${baseClasses} ${
+        isActive ? activeClasses : inactiveClasses
+      } ${loadingClasses} transition-all duration-200`}
       onClick={handleClick}
     >
       <span className="flex items-center gap-2">
